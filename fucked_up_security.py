@@ -85,7 +85,7 @@ async def auth_async(url: str):
 
 if not has_auth():
     try:
-        asyncio.run(auth_async('https://ru.com-x.life'))
+        asyncio.run(auth_async('https://com-x.life'))
         os.system('cls' if os.name == 'nt' else 'clear')
     except BaseException as ignore:
         pass

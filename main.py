@@ -11,7 +11,7 @@ from rich.progress import Progress, TaskID
 import merger
 import util
 from abstract_info_fetcher import AbstractInfoFetcher, MangaChanInfoFetcher, \
-    ComXLifeInfoFetcher
+    ComXLifeInfoFetcher, NewComXLifeInfoFetcher
 from chapter_fetcher import get_chapters
 from util import get_max_power
 
@@ -146,9 +146,14 @@ def download_list(fetcher: AbstractInfoFetcher, progress_bar: Progress, increase
             session.close()
 
 
-def get_threads(fetcher: AbstractInfoFetcher, progress_bar: Progress, download_links: list[str],
+def get_threads(fetcher: AbstractInfoFetcher, progress_bar: Progress, download_links: list[str | (str | list[str])],
                 output_filenames: list[str], pure_chapter_names: list[str], er_lst: list[str]):
     rez = []
+    # if isinstance(download_links[0], str):
+    #     size = len(download_links)
+    # else:
+    #     size =
+
     size = len(download_links)
     task = progress_bar.add_task("Скачивание...", total=size)
 
@@ -236,7 +241,7 @@ def filter_exists(folder_prefix: str, chapter_names: list[str], pure_chapter_nam
 
 def download_manga(folder_prefix: str, progress_bar: Progress, fetcher: AbstractInfoFetcher, download_manga_url: str,
                    title_name: str):
-    download_links = fetcher.get_download_links(title_url=download_manga_url)
+    download_links: list = fetcher.get_download_links(title_url=download_manga_url)
     pure_chapter_names = get_chapters(title_name=title_name, dirty_len=len(download_links))
     info = util.read_chapter_info(title_name)
     output_filenames = None
@@ -310,7 +315,7 @@ if __name__ == '__main__':
         help()
         exit(0)
 
-    fetchers: list[AbstractInfoFetcher] = [ComXLifeInfoFetcher(), MangaChanInfoFetcher()]
+    fetchers: list[AbstractInfoFetcher] = [NewComXLifeInfoFetcher(), MangaChanInfoFetcher()]
     if ext_flag:
         try:
             merge_arch_ext = f'.{argv_[argv_.index("-e") + 1]}'

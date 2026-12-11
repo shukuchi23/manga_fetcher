@@ -2,6 +2,7 @@
 import json
 import os.path
 import re
+import time
 
 import requests
 from bs4 import BeautifulSoup
@@ -60,11 +61,13 @@ class AbstractInfoFetcher:
     def get_download_session(self):
         pass
 
-    def get_download_response_and_file_ext(self, session: requests.Session, download_url: str) -> tuple[
-        requests.Response, str]:
+    def get_download_response_and_file_ext(self, session: requests.Session, download_url: str) -> \
+            tuple[
+                requests.Response, str]:
         pass
 
-    def download(self, session: requests.Session, download_url: str, output_filename: str, progress_bar: Progress,
+    def download(self, session: requests.Session, download_url: str | (str, list[str]), output_filename: str,
+                 progress_bar: Progress,
                  try_count=0, task: TaskID = None) -> bool:
         if try_count >= download_try_limit:
             return False
@@ -153,7 +156,8 @@ class MangaChanInfoFetcher(AbstractInfoFetcher):
                                        update_data={"Referer": self.base_url,
                                                     "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,image/apng,*/*;q=0.8,application/signed-exchange;v=b3;q=0.7"})
 
-    def get_download_response_and_file_ext(self, session: requests.Session, download_url: str) -> tuple:
+    def get_download_response_and_file_ext(self, session: requests.Session,
+                                           download_url: str | (str, list[str])) -> tuple:
         try:
             header = self.get_download_header(download_url)
             response = session.get(download_url, headers=header, stream=True,
@@ -195,10 +199,10 @@ class MangaChanInfoFetcher(AbstractInfoFetcher):
 class ComXLifeInfoFetcher(AbstractInfoFetcher):
 
     def __init__(self):
-        base_url = "https://ru.com-x.life/"
-        super().__init__(base_url,  f"{base_url}search/", "com-x.life")
+        base_url = "https://com-x.life/"
+        super().__init__(base_url, f"{base_url}search/", "com-x.life")
         self.__header = {
-            "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
+            "User-Agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/139.0.0.0 Safari/537.36",
             "Referer": f"{self.base_url}/main",
             "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,image/webp,*/*;q=0.8",
             "Accept-Language": "ru-RU,ru;q=0.8,en-US;q=0.5,en;q=0.3",
@@ -261,7 +265,7 @@ class ComXLifeInfoFetcher(AbstractInfoFetcher):
             rez[x.text] = x.find("a").attrs["href"]
         return rez
 
-    def get_chapters_list(self, manga_url):
+    def get_chapters_list(self, manga_url) -> (str, str):
         clean_url = manga_url.split('#')[0]
         response = self.session_not_browser.get(clean_url)
         if response.status_code != 200:
@@ -300,7 +304,7 @@ class ComXLifeInfoFetcher(AbstractInfoFetcher):
         filename = re.sub(r'[\s_]+', ' ', filename)
         return filename.strip()
 
-    def get_download_links(self, title_url: str) -> list[str]:
+    def get_download_links(self, title_url: str) -> list[str | (str, list[str])]:
         chapters_list, _ = self.get_chapters_list(title_url)
         return [x["download_link"] for x in chapters_list]
 
@@ -323,7 +327,8 @@ class ComXLifeInfoFetcher(AbstractInfoFetcher):
         __fill_cookies__(session=session)
         return session
 
-    def get_download_response_and_file_ext(self, session: requests.Session, download_url: str) -> tuple:
+    def get_download_response_and_file_ext(self, session: requests.Session,
+                                           download_url: str) -> tuple:
         header = self.get_download_header(download_url)
         api_url = f"{self.base_url}/engine/ajax/controller.php?mod=api&action=chapters/download"
         news_id, chapter_id = download_url[download_url.rfind("/") + 1:].split("-")
@@ -351,6 +356,111 @@ class ComXLifeInfoFetcher(AbstractInfoFetcher):
                 output_filename = match.group(1)
                 return response, output_filename[output_filename.rfind('.'):]
         return response, None
+
+
+class NewComXLifeInfoFetcher(ComXLifeInfoFetcher):
+
+    def __init__(self):
+        super().__init__()
+        self.__user_hash = NewComXLifeInfoFetcher.__extract_user_hash__(self)
+        print()
+
+    @staticmethod
+    def __extract_user_hash__(self) -> str:
+        text = self.session_not_browser.get(self.base_url).text
+        start_ind = text.index("'", text.index('var dle_login_hash'))
+        return text[start_ind + 1:text.index(";", start_ind) - 1]
+
+    def get_download_links(self, title_url: str) -> list[tuple]:
+        chapter_list, title_name = self.get_chapters_list(title_url)
+        last_slash_ind = title_url.rfind('/')
+        news_id = int(title_url[last_slash_ind + 1: title_url.index('-', last_slash_ind)])
+
+        # list_ = {'user_hash': self.__user_hash, 'news_id': news_id,
+        #          'chapter_ids[]': [str(x['id']) for x in chapter_list]}
+
+        based_payload = [
+            ('user_hash', self.__user_hash),
+            ('news_id', news_id)
+        ]
+        max_chapter_in_query = 50  # хуйня, которая зашита у них на сервере
+        parted_chapters = []
+        buf = []
+        for x in chapter_list:
+            buf.append(x['id'])
+            if len(buf) == max_chapter_in_query:
+                parted_chapters.append(buf.copy())
+                buf.clear()
+
+        if len(buf) > 0:
+            parted_chapters.append(buf.copy())
+            buf.clear()
+
+        rez = []
+        for part in parted_chapters:
+            list_ = based_payload.copy()
+            list_.extend([('chapter_ids[]', str(x)) for x in part])
+            post = self.session_not_browser.post(
+                url=f'{self.base_url}/engine/ajax/controller.php?mod=api&action=bulkdl/getImages',
+                data=list_, headers=self.get_download_header(title_url))
+            json = post.json()
+            print(f'result = {json}')
+            if post.status_code == 200:
+                data_chapters_ = json['data']['chapters']
+                rez.extend([(x['chapter_id'], x['pages']) for x in data_chapters_])
+                time.sleep(1)
+        return rez
+
+    def get_download_response_and_file_ext(self, session: requests.Session,
+                                           download_url: str) -> tuple:
+
+        try:
+            header = self.get_download_header(download_url)
+            response = session.get(download_url, headers=header, stream=True,
+                                   allow_redirects=True, timeout=30000)
+            if response.status_code == 200:
+                content_disposition = response.headers.get('Content-Disposition')
+                if content_disposition and 'filename=' in content_disposition:
+                    match = re.search(r'filename[=;"\']+([^"\']+)', content_disposition)
+                    if match:
+                        output_filename = match.group(1)
+                        return response, output_filename[output_filename.rfind('.'):]
+                return response, None
+            elif response.status_code == 302 or response.status_code == 301:
+                print(f"Редирект на: {response.headers.get('Location')}")
+                # Если редирект, то следуем по нему вручную
+                new_url = response.headers.get('Location')
+                if new_url:
+                    response2 = session.get(new_url, headers=header, stream=True, timeout=30000)
+
+                    content_disposition = response2.headers.get('Content-Disposition')
+                    if content_disposition and 'filename=' in content_disposition:
+                        match = re.search(r'filename[=;"\']+([^"\']+)', content_disposition)
+                        if match:
+                            output_filename = match.group(1)
+                            return response2, output_filename[output_filename.rfind('.'):]
+                    return response2, None
+                return None, None
+            return None, None
+        except requests.exceptions.RequestException as e:
+            print(f"Произошла ошибка при скачивании: {e}")
+            return None, None
+        except Exception as e:
+            print(f"Неожиданная ошибка: {e}")
+            import traceback
+            traceback.print_exc()
+            return None, None
+
+    def download(self, session: requests.Session, download_url: str | (str, list[str]), output_filename: str,
+                 progress_bar: Progress, try_count=0, task: TaskID = None) -> bool:
+        if isinstance(download_url, str):
+            return super().download(session, download_url, output_filename, progress_bar, try_count, task)
+        else:
+            _, urls = download_url
+            for u in urls:
+                if not super().download(session, u, output_filename, progress_bar, try_count, task):
+                    return False
+            return True
 
 
 def add_cookies_to_session(session, cookies_data):
