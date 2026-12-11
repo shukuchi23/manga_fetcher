@@ -59,12 +59,12 @@ async def auth_async(url: str):
             context = await browser.new_context(
                 storage_state=storage_state_file,
                 viewport={'width': 1280, 'height': 720},
-                user_agent='Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36'
+                user_agent='Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/139.0.0.0 Safari/537.36'
             )
         else:
             context = await browser.new_context(
                 viewport={'width': 1280, 'height': 720},
-                user_agent='Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36'
+                user_agent='Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/139.0.0.0 Safari/537.36'
             )
 
         await context.add_init_script("""
@@ -85,7 +85,7 @@ async def auth_async(url: str):
 
 if not has_auth():
     try:
-        asyncio.run(auth_async('https://com-x.life/main/'))
+        asyncio.run(auth_async('https://ru.com-x.life'))
         os.system('cls' if os.name == 'nt' else 'clear')
     except BaseException as ignore:
         pass
