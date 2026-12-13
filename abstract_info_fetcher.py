@@ -1,14 +1,18 @@
 # класс только качает файлы
+import asyncio
 import json
+import mimetypes
 import os.path
 import re
 import time
+from os import makedirs
 
 import requests
 from bs4 import BeautifulSoup
 from rich.progress import Progress, TaskID
 
 import fucked_up_security
+import util
 
 
 def clone_and_update_header(header: dict, update_data: dict):
@@ -20,8 +24,11 @@ def clone_and_update_header(header: dict, update_data: dict):
 def get_auth_cookie():
     if os.path.exists("browser_state.json"):
         with open("browser_state.json", "r") as f:
-            cookies_ = json.load(f)['cookies']
-            return cookies_
+            try:
+                cookies_ = json.load(f)['cookies']
+                return cookies_
+            except Exception:
+                return None
     return None
 
 
@@ -73,6 +80,9 @@ class AbstractInfoFetcher:
             return False
         try:
             response, ext = self.get_download_response_and_file_ext(session=session, download_url=download_url)
+            if ext is None and 'Content-Type' in response.headers:
+                ext = mimetypes.guess_extension(response.headers.get('Content-Type'))
+
             file_len = int(response.headers["Content-Length"])
             if try_count == 0:
                 progress_bar.update(task_id=task, visible=True, total=file_len)
@@ -358,6 +368,10 @@ class ComXLifeInfoFetcher(AbstractInfoFetcher):
         return response, None
 
 
+async def resolve_captcha(url):
+    return await fucked_up_security.open_page(url)
+
+
 class NewComXLifeInfoFetcher(ComXLifeInfoFetcher):
 
     def __init__(self):
@@ -367,7 +381,8 @@ class NewComXLifeInfoFetcher(ComXLifeInfoFetcher):
 
     @staticmethod
     def __extract_user_hash__(self) -> str:
-        text = self.session_not_browser.get(self.base_url).text
+        get = self.session_not_browser.get(self.base_url)
+        text = get.text
         start_ind = text.index("'", text.index('var dle_login_hash'))
         return text[start_ind + 1:text.index(";", start_ind) - 1]
 
@@ -406,9 +421,11 @@ class NewComXLifeInfoFetcher(ComXLifeInfoFetcher):
             json = post.json()
             print(f'result = {json}')
             if post.status_code == 200:
+                if 'captcha_question' in json:
+                    asyncio.run(resolve_captcha(post.url))
                 data_chapters_ = json['data']['chapters']
                 rez.extend([(x['chapter_id'], x['pages']) for x in data_chapters_])
-                time.sleep(1)
+                time.sleep(2)
         return rez
 
     def get_download_response_and_file_ext(self, session: requests.Session,
@@ -420,6 +437,7 @@ class NewComXLifeInfoFetcher(ComXLifeInfoFetcher):
                                    allow_redirects=True, timeout=30000)
             if response.status_code == 200:
                 content_disposition = response.headers.get('Content-Disposition')
+                mimetypes.guess_extension(response.headers.get('Content-Type'))
                 if content_disposition and 'filename=' in content_disposition:
                     match = re.search(r'filename[=;"\']+([^"\']+)', content_disposition)
                     if match:
@@ -452,15 +470,77 @@ class NewComXLifeInfoFetcher(ComXLifeInfoFetcher):
             return None, None
 
     def download(self, session: requests.Session, download_url: str | (str, list[str]), output_filename: str,
-                 progress_bar: Progress, try_count=0, task: TaskID = None) -> bool:
-        if isinstance(download_url, str):
-            return super().download(session, download_url, output_filename, progress_bar, try_count, task)
-        else:
-            _, urls = download_url
-            for u in urls:
-                if not super().download(session, u, output_filename, progress_bar, try_count, task):
+                 progress_bar: Progress,
+                 try_count=0, task: TaskID = None) -> bool:
+        if try_count >= download_try_limit:
+            return False
+        try:
+            if isinstance(download_url, str):
+                response, ext = self.get_download_response_and_file_ext(session=session, download_url=download_url)
+                if ext is None and 'Content-Type' in response.headers:
+                    ext = mimetypes.guess_extension(response.headers.get('Content-Type'))
+                # todo: прописать скачку файла картинки и конвертацию его в нормальный формат
+                return False
+            elif isinstance(download_url, tuple):
+                tmp_folder = output_filename[:-1]
+                makedirs(tmp_folder, exist_ok=True)
+                ch_id, urls = download_url
+                i = util.get_max_power(size=len(urls))
+                for ind, url in urls:
+                    filename = os.path.join(tmp_folder, f'{ind:0{i}}')
+                    if not self.download(session, url, filename, progress_bar, try_count, task):
+                        print(f'Не удалось скачать файл {url}')
+                        return False
+                # todo положить все файлы в зип
+
+                return True
+        except requests.exceptions.RequestException as e:
+            print(f"Произошла ошибка при скачивании: {e}")
+            progress_bar.stop_task(task)
+            return False
+        except Exception as e:
+            if try_count == 0:
+                print(f'[{output_filename}]Неожиданная ошибка: попытка скачать  {try_count + 1}')
+            if not self.download(session=session, download_url=download_url, output_filename=output_filename,
+                                 try_count=try_count + 1, task=task, progress_bar=progress_bar):
+                if try_count == 0:
+                    import traceback
+                    print(f"[{output_filename}] Неожиданная ошибка: {e}")
+                    traceback.print_exc()
+                    progress_bar.stop_task(task)
                     return False
-            return True
+            return False
+
+        #     file_len = int(response.headers["Content-Length"])
+        #     if try_count == 0:
+        #         progress_bar.update(task_id=task, visible=True, total=file_len)
+        #         progress_bar.start_task(task)
+        #     ext = ext if ext else ".zip"
+        #     with open(f'{output_filename}{ext}', "wb") as file:
+        #         for chunk in response.iter_content(8192):
+        #             file.write(chunk)
+        #             progress_bar.advance(task, len(chunk))
+        #     return True
+        # except requests.exceptions.RequestException as e:
+        #     print(f"Произошла ошибка при скачивании: {e}")
+        #     progress_bar.stop_task(task)
+        #     return False
+        # except Exception as e:
+        #     if try_count == 0:
+        #         print(f'[{output_filename}]Неожиданная ошибка: попытка скачать  {try_count + 1}')
+        #     if not self.download(session=session, download_url=download_url, output_filename=output_filename,
+        #                          try_count=try_count + 1, task=task, progress_bar=progress_bar):
+        #         if try_count == 0:
+        #             import traceback
+        #             print(f"[{output_filename}] Неожиданная ошибка: {e}")
+        #             traceback.print_exc()
+        #             progress_bar.stop_task(task)
+        #             return False
+        #         return False
+        #     elif try_count == 0:
+        #         print(f'[{output_filename}] - успешно скачан')
+        #         return True
+        #     return False
 
 
 def add_cookies_to_session(session, cookies_data):
@@ -486,7 +566,11 @@ def add_cookies_to_session(session, cookies_data):
 
 def __auth__():
     print("Необходима авторизация")
-    fucked_up_security.auth_async('https://com-x.life')
+    try:
+        asyncio.run(fucked_up_security.auth_async('https://com-x.life'))
+        os.system('cls' if os.name == 'nt' else 'clear')
+    except BaseException as ignore:
+        pass
 
 
 def __fill_cookies__(session: requests.Session):
