@@ -6,6 +6,7 @@ import os.path
 import re
 import time
 from os import makedirs
+from zipfile import ZipFile, ZIP_DEFLATED
 
 import requests
 from bs4 import BeautifulSoup
@@ -138,7 +139,7 @@ class MangaChanInfoFetcher(AbstractInfoFetcher):
     def get_download_session(self):
         return requests.Session()
 
-    def get_download_links(self, title_url: str) -> list[str]:
+    def get_download_links(self, title_url: str) -> dict:
         chapter_urls = f'{self.base_url}/download{title_url[title_url.rfind("/"):]}'
 
         soap = BeautifulSoup(requests.get(chapter_urls).text, "html.parser")
@@ -159,7 +160,7 @@ class MangaChanInfoFetcher(AbstractInfoFetcher):
             if id_index > 0:
                 rez.insert(0, f'{download_url_format}{int(href_[id_index:])}')
         print(f'Найдено глав: {len(rez)}')
-        return rez
+        return {'links': rez}
 
     def get_download_header(self, download_url: str) -> dict:
         return clone_and_update_header(header=self.__download_header,
@@ -314,15 +315,12 @@ class ComXLifeInfoFetcher(AbstractInfoFetcher):
         filename = re.sub(r'[\s_]+', ' ', filename)
         return filename.strip()
 
-    def get_download_links(self, title_url: str) -> list[str | (str, list[str])]:
+    def get_download_links(self, title_url: str) -> dict:
         chapters_list, _ = self.get_chapters_list(title_url)
-        return [x["download_link"] for x in chapters_list]
-
-    def get_manga_id_from_url(self, url):
-        match = re.search(r'/(\d+)-', url)
-        if match:
-            return match.group(1)
-        return None
+        rez = {'link': []}
+        for x in chapters_list:
+            rez['link'].extend(x["download_link"])
+        return rez
 
     def get_download_header(self, download_url: str) -> dict:
         return clone_and_update_header(self.__header, {
@@ -331,6 +329,12 @@ class ComXLifeInfoFetcher(AbstractInfoFetcher):
             "X-Requested-With": "XMLHttpRequest",
             "Origin": self.base_url
         })
+
+    def get_manga_id_from_url(self, url):
+        match = re.search(r'/(\d+)-', url)
+        if match:
+            return match.group(1)
+        return None
 
     def get_download_session(self):
         session = requests.Session()
@@ -376,7 +380,11 @@ class NewComXLifeInfoFetcher(ComXLifeInfoFetcher):
 
     def __init__(self):
         super().__init__()
-        self.__user_hash = NewComXLifeInfoFetcher.__extract_user_hash__(self)
+        try:
+            self.__user_hash = NewComXLifeInfoFetcher.__extract_user_hash__(self)
+        except ValueError:
+            fucked_up_security.auth_async(self.base_url)
+
         print()
 
     @staticmethod
@@ -386,7 +394,48 @@ class NewComXLifeInfoFetcher(ComXLifeInfoFetcher):
         start_ind = text.index("'", text.index('var dle_login_hash'))
         return text[start_ind + 1:text.index(";", start_ind) - 1]
 
-    def get_download_links(self, title_url: str) -> list[tuple]:
+    # todo: убрать
+    def test_download_links(self, title_url: str, chapter_count: int):
+        chapter_list, title_name = self.get_chapters_list(title_url)
+        last_slash_ind = title_url.rfind('/')
+        news_id = int(title_url[last_slash_ind + 1: title_url.index('-', last_slash_ind)])
+
+        based_payload = [
+            ('user_hash', self.__user_hash),
+            ('news_id', news_id)
+        ]
+        max_chapter_in_query = chapter_count  # хуйня, которая зашита у них на сервере
+        parted_chapters = []
+        parted_posis = []
+        posis = []
+        buf = []
+        for x in chapter_list:
+            buf.append(x['id'])
+            posis.append(x['posi'])
+            if len(buf) == max_chapter_in_query:
+                parted_chapters.append(buf.copy())
+                parted_posis.append(posis.copy())
+                buf.clear()
+                posis.clear()
+
+        if len(buf) > 0:
+            parted_chapters.append(buf.copy())
+            parted_posis.append(posis.copy())
+            buf.clear()
+            posis.clear()
+
+        return (len(chapter_list), self.__fetch_part(title_url, parted_chapters[0], parted_posis[0], based_payload))
+
+    def get_download_links(self, title_url: str) -> dict:
+        total, lst = self.test_download_links(title_url, 30)
+        rez = {'pos': [], 'ch_id': [], 'links': [], 'total': total}
+
+        for pos, ch_id, links in lst:
+            rez['pos'].append(pos)
+            rez['ch_id'].append(ch_id)
+            rez['links'].append(links)
+        return rez
+
         chapter_list, title_name = self.get_chapters_list(title_url)
         last_slash_ind = title_url.rfind('/')
         news_id = int(title_url[last_slash_ind + 1: title_url.index('-', last_slash_ind)])
@@ -427,6 +476,21 @@ class NewComXLifeInfoFetcher(ComXLifeInfoFetcher):
                 rez.extend([(x['chapter_id'], x['pages']) for x in data_chapters_])
                 time.sleep(2)
         return rez
+
+    def __fetch_part(self, title_url: str, part: list[str], posis_part: list[str], based_payload: list[tuple]):
+        list_ = based_payload.copy()
+        list_.extend([('chapter_ids[]', str(x)) for x in part])
+        post = self.session_not_browser.post(
+            url=f'{self.base_url}/engine/ajax/controller.php?mod=api&action=bulkdl/getImages',
+            data=list_, headers=self.get_download_header(title_url))
+        json = post.json()
+        print(f'result = {json}')
+        if post.status_code == 200:
+            if 'captcha_question' in json:
+                asyncio.run(resolve_captcha(post.url))
+            data_chapters_ = json['data']['chapters']
+            return [(pos, x['chapter_id'], x['pages']) for pos, x in zip(posis_part, data_chapters_)]
+        return [()]
 
     def get_download_response_and_file_ext(self, session: requests.Session,
                                            download_url: str) -> tuple:
@@ -479,20 +543,38 @@ class NewComXLifeInfoFetcher(ComXLifeInfoFetcher):
                 response, ext = self.get_download_response_and_file_ext(session=session, download_url=download_url)
                 if ext is None and 'Content-Type' in response.headers:
                     ext = mimetypes.guess_extension(response.headers.get('Content-Type'))
+
+                with open(f'{output_filename}{ext}', 'wb') as f:
+                    for chunk in response.iter_content(8192):
+                        f.write(chunk)
                 # todo: прописать скачку файла картинки и конвертацию его в нормальный формат
-                return False
-            elif isinstance(download_url, tuple):
-                tmp_folder = output_filename[:-1]
+                return True
+            else:
+                tmp_folder = output_filename
+                res_zip_name = os.path.split(tmp_folder)[1] + ".cbz"
+                base_dir = os.path.split(tmp_folder)[0]
                 makedirs(tmp_folder, exist_ok=True)
-                ch_id, urls = download_url
-                i = util.get_max_power(size=len(urls))
-                for ind, url in urls:
-                    filename = os.path.join(tmp_folder, f'{ind:0{i}}')
+                urls = download_url
+                urls_count = len(urls)
+                if try_count == 0:
+                    progress_bar.update(task_id=task, visible=True, total=urls_count)
+                    progress_bar.start_task(task)
+                i = util.get_max_power(size=urls_count)
+                for ind, url in enumerate(urls):
+                    filename = os.path.join(tmp_folder, f'{ind + 1:0{i}}')
                     if not self.download(session, url, filename, progress_bar, try_count, task):
                         print(f'Не удалось скачать файл {url}')
                         return False
-                # todo положить все файлы в зип
+                    progress_bar.advance(task, 1)
 
+                with ZipFile(os.path.join(base_dir, res_zip_name), "w", compression=ZIP_DEFLATED) as cbz:
+                    files = sorted(os.listdir(tmp_folder))
+                    for file in files:
+                        if file.lower().endswith((".jpg", ".jpeg", ".png", ".webp", ".gif")):
+                            full_path = os.path.join(tmp_folder, file)
+                            cbz.write(full_path, arcname=file)
+                import shutil
+                shutil.rmtree(tmp_folder)
                 return True
         except requests.exceptions.RequestException as e:
             print(f"Произошла ошибка при скачивании: {e}")

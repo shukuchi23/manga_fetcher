@@ -191,7 +191,9 @@ def get_threads(fetcher: AbstractInfoFetcher, progress_bar: Progress, download_l
 
 
 def extract_num(line: str):
-    index = line.index(".")
+    index = line.rfind(".")
+    if index < 0:
+        index = len(line)
     num = line[6:index]
     return int(num)
 
@@ -201,7 +203,7 @@ def filter_exists(folder_prefix: str, chapter_names: list[str], pure_chapter_nam
     if not already_exists:
         already_exists = {file for file in os.listdir(folder_prefix)}
         already_exists = {extract_num(x) for x in already_exists if
-                          x != 'tmp' and not x.startswith(util.chapter_list_filename)}
+                          not x.startswith('tmp') and not x.startswith(util.chapter_list_filename)}
     else:
         already_exists = {extract_num(x) for x in already_exists if x != "tmp"}
 
@@ -241,8 +243,17 @@ def filter_exists(folder_prefix: str, chapter_names: list[str], pure_chapter_nam
 
 def download_manga(folder_prefix: str, progress_bar: Progress, fetcher: AbstractInfoFetcher, download_manga_url: str,
                    title_name: str):
-    download_links: list = fetcher.get_download_links(title_url=download_manga_url)
-    pure_chapter_names = get_chapters(title_name=title_name, dirty_len=len(download_links))
+    fetch_link_info = fetcher.get_download_links(title_url=download_manga_url)
+    pos = []
+    if 'pos' in fetch_link_info:
+        pos = fetch_link_info['pos']
+
+    download_links = fetch_link_info['links']
+    total = fetch_link_info['total'] if 'total' in fetch_link_info else len(download_links)
+    pwr = get_max_power(total)
+
+    pure_chapter_names = [f'Глава {i:0{pwr}}' for i, p in enumerate(pos)] if pos else get_chapters(
+        title_name=title_name, dirty_len=len(download_links))
     info = util.read_chapter_info(title_name)
     output_filenames = None
     if folder_prefix:

@@ -127,7 +127,8 @@ def create_delta(folder_prefix: str, title_name: str, merge_ext: str, progress_b
     if len(result_names) == 1:
         print(f'Все новые главы доступны в файле "{result_names[0]}"')
     elif len(result_names) > 1:
-        print(f'Все новые главы доступны в файлах "{'\n'.join(result_names)}"')
+        sym = '\n'
+        print(f'Все новые главы доступны в файлах "{sym.join(result_names)}"')
 
 
 if __name__ == '__main__':
