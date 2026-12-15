@@ -383,7 +383,7 @@ class NewComXLifeInfoFetcher(ComXLifeInfoFetcher):
         try:
             self.__user_hash = NewComXLifeInfoFetcher.__extract_user_hash__(self)
         except ValueError:
-            fucked_up_security.auth_async(self.base_url)
+            asyncio.run(fucked_up_security.auth_async(self.base_url))
 
         print()
 

@@ -6,6 +6,13 @@ from playwright.async_api import Response as AResponse, async_playwright
 storage_state_file = 'browser_state.json'
 
 
+def get_user_agent():
+    if os.name == 'nt':
+        return 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Safari/537.36'
+    else:
+        return 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Safari/537.36'
+
+
 def has_auth():
     if os.path.exists(storage_state_file):
         with open(storage_state_file, "r") as f:
@@ -59,12 +66,12 @@ async def auth_async(url: str):
             context = await browser.new_context(
                 storage_state=storage_state_file,
                 viewport={'width': 1280, 'height': 720},
-                user_agent='Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Safari/537.36'
+                user_agent=get_user_agent()
             )
         else:
             context = await browser.new_context(
                 viewport={'width': 1280, 'height': 720},
-                user_agent='Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Safari/537.36'
+                user_agent=get_user_agent()
             )
 
         await context.add_init_script("""
