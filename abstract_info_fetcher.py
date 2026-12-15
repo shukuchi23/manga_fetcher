@@ -60,7 +60,7 @@ class AbstractInfoFetcher:
     def search_url(self):
         return self.__search_url
 
-    def get_download_links(self, title_url: str):
+    def get_download_links(self, title_url: str, next: int, last_local_chapter: int):
         pass
 
     def get_download_header(self, download_url: str) -> dict:
@@ -139,7 +139,7 @@ class MangaChanInfoFetcher(AbstractInfoFetcher):
     def get_download_session(self):
         return requests.Session()
 
-    def get_download_links(self, title_url: str) -> dict:
+    def get_download_links(self, title_url: str, next: int, last_local_chapter: int) -> dict:
         chapter_urls = f'{self.base_url}/download{title_url[title_url.rfind("/"):]}'
 
         soap = BeautifulSoup(requests.get(chapter_urls).text, "html.parser")
@@ -315,7 +315,7 @@ class ComXLifeInfoFetcher(AbstractInfoFetcher):
         filename = re.sub(r'[\s_]+', ' ', filename)
         return filename.strip()
 
-    def get_download_links(self, title_url: str) -> dict:
+    def get_download_links(self, title_url: str, next: int, last_local_chapter: int) -> dict:
         chapters_list, _ = self.get_chapters_list(title_url)
         rez = {'link': []}
         for x in chapters_list:
@@ -395,7 +395,8 @@ class NewComXLifeInfoFetcher(ComXLifeInfoFetcher):
         return text[start_ind + 1:text.index(";", start_ind) - 1]
 
     @staticmethod
-    def __split_chapter_list_to_part(chapter_list: dict, max_chapter_in_query = 50) -> tuple[list[list[str]], list[list[int]]]:
+    def __split_chapter_list_to_part(chapter_list: dict, max_chapter_in_query=50) -> tuple[
+        list[list[str]], list[list[int]]]:
         parted_chapters = []
         parted_posis = []
         posis = []
@@ -416,7 +417,8 @@ class NewComXLifeInfoFetcher(ComXLifeInfoFetcher):
             posis.clear()
         return parted_chapters, parted_posis
 
-    def __download_link_get_total_and_dict_with_links(self, title_url: str) -> tuple[int, list]:
+    def __download_link_get_total_and_dict_with_links(self, title_url: str, next: int, last_locale_chapter: int) -> \
+            tuple[int, list]:
         last_slash_ind = title_url.rfind('/')
         news_id = int(title_url[last_slash_ind + 1: title_url.index('-', last_slash_ind)])
         based_payload = [
@@ -424,15 +426,31 @@ class NewComXLifeInfoFetcher(ComXLifeInfoFetcher):
             ('news_id', news_id)
         ]
         chapter_list, title_name = self.get_chapters_list(title_url)
-        parted_chapters, parted_posis = self.__split_chapter_list_to_part(chapter_list)
+        if last_locale_chapter >= len(chapter_list):
+            print(f'Новых глав не появилось. Нечего качать')
+            return 0, []
+        part_size = 50
+        if next:
+            next = min(len(chapter_list) - last_locale_chapter - 1, next)
+            print(f'Пытаемся скачать глав: {next}...:')
+
+            chapter_list = chapter_list[last_locale_chapter + 1:next]
+            for chapter in chapter_list:
+                print(chapter)
+            part_size = min(50, part_size)
+        parted_chapters, parted_posis = self.__split_chapter_list_to_part(chapter_list, max_chapter_in_query=part_size)
         rez = []
         for ch, pos in zip(parted_chapters, parted_posis):
             rez += self.__fetch_part(title_url, ch, pos, based_payload)
+            if next and next - len(rez) <= 0:
+                break
+
             time.sleep(2)
 
         return len(chapter_list), rez
 
-    def __fetch_part(self, title_url: str, part: list[str], posis_part: list[str], based_payload: list[tuple]):
+    def __fetch_part(self, title_url: str, part: list[str], posis_part: list[str], based_payload: list[tuple]) -> list[
+        tuple]:
         list_ = based_payload.copy()
         list_.extend([('chapter_ids[]', str(x)) for x in part])
         post = self.session_not_browser.post(
@@ -447,9 +465,11 @@ class NewComXLifeInfoFetcher(ComXLifeInfoFetcher):
             return [(pos, x['chapter_id'], x['pages']) for pos, x in zip(posis_part, data_chapters_)]
         return [()]
 
-    def get_download_links(self, title_url: str) -> dict:
-        total, lst = self.__download_link_get_total_and_dict_with_links(title_url)
+    def get_download_links(self, title_url: str, next: int = None, last_local_chapter: int = -1) -> dict:
+        total, lst = self.__download_link_get_total_and_dict_with_links(title_url, next, last_local_chapter)
         rez = {'pos': [], 'ch_id': [], 'links': [], 'total': total}
+        if total == 0:
+            return rez
 
         for pos, ch_id, links in lst:
             rez['pos'].append(pos)

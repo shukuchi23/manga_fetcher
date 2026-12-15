@@ -241,8 +241,9 @@ def filter_exists(folder_prefix: str, chapter_names: list[str], pure_chapter_nam
 
 
 def download_manga(folder_prefix: str, progress_bar: Progress, fetcher: AbstractInfoFetcher, download_manga_url: str,
-                   title_name: str):
-    fetch_link_info = fetcher.get_download_links(title_url=download_manga_url)
+                   title_name: str, next: int, last_local_chapter: int):
+    fetch_link_info = fetcher.get_download_links(title_url=download_manga_url, next=next,
+                                                 last_local_chapter=last_local_chapter)
     pos = []
     if 'pos' in fetch_link_info:
         pos = fetch_link_info['pos']
@@ -313,7 +314,22 @@ def help():
      Flags: 
      \t-e <расширение файла с мангой> (доступны: cbz, cbr, rar, zip; По умолчанию - cbz)
      \t-l <Число глав в одном архиве> (по умолчанию 100)
+     \t-n <Число следующих глав> (сколько нужно следующих глав с последней скаченной)
     """, flush=True)
+
+
+def get_last_locale_chapter(folder: str):
+    try:
+        with open(os.path.join(folder, f'{util.chapter_list_filename}.txt'), "r") as f:
+            prev_line = f.readline()
+            for last_ch in f:
+                if last_ch == '\n':
+                    break
+                prev_line = last_ch
+            return extract_num(prev_line)
+
+    except BaseException:
+        return -1
 
 
 if __name__ == '__main__':
@@ -335,7 +351,6 @@ if __name__ == '__main__':
     cur_fetcher = None
     title_name = None
     download_url = None
-    mhub_url = None
     while not title_name:
         print("Введите мангу для скачивания: ", end="", flush=True)
         readline = sys.stdin.readline()
@@ -351,8 +366,14 @@ if __name__ == '__main__':
     folder = util.construct_path_to_download(title_name)
     os.makedirs(name=folder, exist_ok=True)
     with Progress(expand=True) as p:
+        next_ch = None
+        local_last_chapter = get_last_locale_chapter(folder)
+        if "-n" in argv_:
+            next_ch = int(argv_[argv_.index("-n") + 1])
+
         downloaded_chapters = download_manga(folder_prefix=str(folder), progress_bar=p, fetcher=cur_fetcher,
-                                             download_manga_url=download_url, title_name=title_name)
+                                             download_manga_url=download_url, title_name=title_name, next=next_ch,
+                                             last_local_chapter=local_last_chapter)
         if downloaded_chapters:
             ch_limit = 100
             if "-l" in argv_:
