@@ -8,6 +8,7 @@ import requests
 from bs4 import BeautifulSoup
 from rich.progress import Progress, TaskID
 
+import fucked_up_security
 import merger
 import util
 from abstract_info_fetcher import AbstractInfoFetcher, MangaChanInfoFetcher, \
@@ -110,10 +111,8 @@ def create_safe_folder(name):
 
 def get_pretty_chapter_names(url: str, folder_prefix: str = ""):
     rez = []
-    headers = {
-        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
-        "Connection": "keep-alive"
-    }
+
+    header = {'User-Agent': fucked_up_security.get_user_agent(), 'Connection': 'keep-alive'}
     if folder_prefix:
         folder_prefix = folder_prefix + '/'
 

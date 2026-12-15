@@ -394,17 +394,8 @@ class NewComXLifeInfoFetcher(ComXLifeInfoFetcher):
         start_ind = text.index("'", text.index('var dle_login_hash'))
         return text[start_ind + 1:text.index(";", start_ind) - 1]
 
-    # todo: убрать
-    def test_download_links(self, title_url: str, chapter_count: int):
-        chapter_list, title_name = self.get_chapters_list(title_url)
-        last_slash_ind = title_url.rfind('/')
-        news_id = int(title_url[last_slash_ind + 1: title_url.index('-', last_slash_ind)])
-
-        based_payload = [
-            ('user_hash', self.__user_hash),
-            ('news_id', news_id)
-        ]
-        max_chapter_in_query = chapter_count  # хуйня, которая зашита у них на сервере
+    @staticmethod
+    def __split_chapter_list_to_part(chapter_list: dict, max_chapter_in_query = 50) -> tuple[list[list[str]], list[list[int]]]:
         parted_chapters = []
         parted_posis = []
         posis = []
@@ -423,59 +414,23 @@ class NewComXLifeInfoFetcher(ComXLifeInfoFetcher):
             parted_posis.append(posis.copy())
             buf.clear()
             posis.clear()
+        return parted_chapters, parted_posis
 
-        return (len(chapter_list), self.__fetch_part(title_url, parted_chapters[0], parted_posis[0], based_payload))
-
-    def get_download_links(self, title_url: str) -> dict:
-        total, lst = self.test_download_links(title_url, 30)
-        rez = {'pos': [], 'ch_id': [], 'links': [], 'total': total}
-
-        for pos, ch_id, links in lst:
-            rez['pos'].append(pos)
-            rez['ch_id'].append(ch_id)
-            rez['links'].append(links)
-        return rez
-
-        chapter_list, title_name = self.get_chapters_list(title_url)
+    def __download_link_get_total_and_dict_with_links(self, title_url: str) -> tuple[int, list]:
         last_slash_ind = title_url.rfind('/')
         news_id = int(title_url[last_slash_ind + 1: title_url.index('-', last_slash_ind)])
-
-        # list_ = {'user_hash': self.__user_hash, 'news_id': news_id,
-        #          'chapter_ids[]': [str(x['id']) for x in chapter_list]}
-
         based_payload = [
             ('user_hash', self.__user_hash),
             ('news_id', news_id)
         ]
-        max_chapter_in_query = 50  # хуйня, которая зашита у них на сервере
-        parted_chapters = []
-        buf = []
-        for x in chapter_list:
-            buf.append(x['id'])
-            if len(buf) == max_chapter_in_query:
-                parted_chapters.append(buf.copy())
-                buf.clear()
-
-        if len(buf) > 0:
-            parted_chapters.append(buf.copy())
-            buf.clear()
-
+        chapter_list, title_name = self.get_chapters_list(title_url)
+        parted_chapters, parted_posis = self.__split_chapter_list_to_part(chapter_list)
         rez = []
-        for part in parted_chapters:
-            list_ = based_payload.copy()
-            list_.extend([('chapter_ids[]', str(x)) for x in part])
-            post = self.session_not_browser.post(
-                url=f'{self.base_url}/engine/ajax/controller.php?mod=api&action=bulkdl/getImages',
-                data=list_, headers=self.get_download_header(title_url))
-            json = post.json()
-            print(f'result = {json}')
-            if post.status_code == 200:
-                if 'captcha_question' in json:
-                    asyncio.run(resolve_captcha(post.url))
-                data_chapters_ = json['data']['chapters']
-                rez.extend([(x['chapter_id'], x['pages']) for x in data_chapters_])
-                time.sleep(2)
-        return rez
+        for ch, pos in zip(parted_chapters, parted_posis):
+            rez += self.__fetch_part(title_url, ch, pos, based_payload)
+            time.sleep(2)
+
+        return len(chapter_list), rez
 
     def __fetch_part(self, title_url: str, part: list[str], posis_part: list[str], based_payload: list[tuple]):
         list_ = based_payload.copy()
@@ -491,6 +446,16 @@ class NewComXLifeInfoFetcher(ComXLifeInfoFetcher):
             data_chapters_ = json['data']['chapters']
             return [(pos, x['chapter_id'], x['pages']) for pos, x in zip(posis_part, data_chapters_)]
         return [()]
+
+    def get_download_links(self, title_url: str) -> dict:
+        total, lst = self.__download_link_get_total_and_dict_with_links(title_url)
+        rez = {'pos': [], 'ch_id': [], 'links': [], 'total': total}
+
+        for pos, ch_id, links in lst:
+            rez['pos'].append(pos)
+            rez['ch_id'].append(ch_id)
+            rez['links'].append(links)
+        return rez
 
     def get_download_response_and_file_ext(self, session: requests.Session,
                                            download_url: str) -> tuple:
@@ -547,7 +512,6 @@ class NewComXLifeInfoFetcher(ComXLifeInfoFetcher):
                 with open(f'{output_filename}{ext}', 'wb') as f:
                     for chunk in response.iter_content(8192):
                         f.write(chunk)
-                # todo: прописать скачку файла картинки и конвертацию его в нормальный формат
                 return True
             else:
                 tmp_folder = output_filename
@@ -592,37 +556,6 @@ class NewComXLifeInfoFetcher(ComXLifeInfoFetcher):
                     progress_bar.stop_task(task)
                     return False
             return False
-
-        #     file_len = int(response.headers["Content-Length"])
-        #     if try_count == 0:
-        #         progress_bar.update(task_id=task, visible=True, total=file_len)
-        #         progress_bar.start_task(task)
-        #     ext = ext if ext else ".zip"
-        #     with open(f'{output_filename}{ext}', "wb") as file:
-        #         for chunk in response.iter_content(8192):
-        #             file.write(chunk)
-        #             progress_bar.advance(task, len(chunk))
-        #     return True
-        # except requests.exceptions.RequestException as e:
-        #     print(f"Произошла ошибка при скачивании: {e}")
-        #     progress_bar.stop_task(task)
-        #     return False
-        # except Exception as e:
-        #     if try_count == 0:
-        #         print(f'[{output_filename}]Неожиданная ошибка: попытка скачать  {try_count + 1}')
-        #     if not self.download(session=session, download_url=download_url, output_filename=output_filename,
-        #                          try_count=try_count + 1, task=task, progress_bar=progress_bar):
-        #         if try_count == 0:
-        #             import traceback
-        #             print(f"[{output_filename}] Неожиданная ошибка: {e}")
-        #             traceback.print_exc()
-        #             progress_bar.stop_task(task)
-        #             return False
-        #         return False
-        #     elif try_count == 0:
-        #         print(f'[{output_filename}] - успешно скачан')
-        #         return True
-        #     return False
 
 
 def add_cookies_to_session(session, cookies_data):
